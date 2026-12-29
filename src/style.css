@@ -126,13 +126,14 @@ main button[data-stage='spent'] { background: var(--match); border-color: var(--
 #preview span::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border: 2px solid var(--guide); border-radius: 50%; }
 #preview span.ok::before { background: var(--match); border-color: var(--match); }
 
-/* Open hand: a solid dot. Pinched: a closed ring. */
-.dot, .cursor { display: none; border-radius: 50%; translate: -50% -50%; pointer-events: none; }
-.dot { position: absolute; width: 12px; height: 12px; background: #fff; box-shadow: 0 0 0 2px #0b2422; }
-.cursor { position: fixed; z-index: 3; left: 0; top: 0; width: 20px; height: 20px; background: #fff; box-shadow: 0 0 0 3px #0b2422; }
-.closed { background: transparent; border: 4px solid var(--guide); }
-.dot.closed { width: 18px; height: 18px; border-width: 3px; }
-.cursor.closed { width: 34px; height: 34px; border-width: 6px; }
+/* Open hand: a white dot. Pinched: a white ring around a dark, filled centre. Both keep a dark
+   outline and nearly the same size, so they read on yellow, orange, cream and the mat. */
+.dot, .cursor { display: none; border-radius: 50%; translate: -50% -50%; pointer-events: none; background: #fff; }
+.dot { position: absolute; width: 12px; height: 12px; box-shadow: 0 0 0 2px #0b2422; }
+.cursor { position: fixed; z-index: 3; left: 0; top: 0; width: 22px; height: 22px; box-shadow: 0 0 0 3px #0b2422; }
+.closed { background: radial-gradient(circle closest-side, var(--guide) 32%, #0b2422 38% 100%); border: 5px solid #fff; }
+.dot.closed { width: 16px; height: 16px; border-width: 3px; }
+.cursor.closed { width: 28px; height: 28px; }
 
 #crease { stroke: #fff; stroke-width: 3; stroke-dasharray: 11 10; }
 #target { stroke: var(--guide); stroke-width: 6; stroke-dasharray: 2 12; }

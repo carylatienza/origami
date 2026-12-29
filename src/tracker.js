@@ -22,7 +22,7 @@ function smooth(prev, raw, dt) {
 }
 const start = (p) => ({ ...p, vx: 0, vy: 0, rx: p.x, ry: p.y })
 
-// Matches detections { palm, size, side, pinch, confidence, thumb, index } to hands already being followed.
+// Matches detections { palm, size, side, pinch, confidence, thumb, index, knuckle } to hands already being followed.
 // When it is unclear which hand is which, both get new ids: a dropped grab is recoverable, a swapped one is not.
 export function createIdentity() {
   let tracks = []
@@ -59,6 +59,7 @@ export function createIdentity() {
         seen: now,
         thumb: t ? smooth(t.thumb, d.thumb, dt) : start(d.thumb),
         index: t ? smooth(t.index, d.index, dt) : start(d.index),
+        knuckle: t ? smooth(t.knuckle, d.knuckle, dt) : start(d.knuckle),
       }
     })
     // Remember briefly missing hands, except any an unclear detection may have been.
@@ -74,6 +75,7 @@ export function createIdentity() {
       confidence: dets[i].confidence,
       thumb: { x: n.thumb.x, y: n.thumb.y },
       index: { x: n.index.x, y: n.index.y },
+      knuckle: { x: n.knuckle.x, y: n.knuckle.y }, // base of the index finger: stays put in a pinch
     }))
   }
 }
@@ -154,6 +156,7 @@ export async function createTracker() {
       pinch: span(p[4], p[8]) / Math.max(1e-6, span(p[0], p[9])),
       thumb: mirror(p[4]),
       index: mirror(p[8]),
+      knuckle: mirror(p[5]),
     })), lastTs)
     return { hands, ms: performance.now() - t0 }
   }

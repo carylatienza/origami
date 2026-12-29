@@ -31,7 +31,8 @@ async function loadHand(side) {
   const rest = joints.map((b) => b.quaternion.clone())
   const tips = { index: j('index-finger-tip'), thumb: j('thumb-tip') }
   const palmward = side === 'right' ? -1 : 1
-  const meet = at(tips.index).lerp(at(tips.thumb), 0.5).add(V(palmward * 0.02, 0, 0))
+  // Like the recorded real hand: the thumb barely moves and the fingertip curls down to it.
+  const meet = at(tips.index).lerp(at(tips.thumb), 0.8).add(V(palmward * 0.02, 0, 0))
   const bend = (names, tip, goal) => {
     for (let i = 0; i < 60; i++) for (const n of [...names].reverse()) {
       const b = j(n)
@@ -46,6 +47,9 @@ async function loadHand(side) {
   bend(INDEX, tips.index, meet.clone().add(V(0, 0.004, 0)))
   bend(THUMB, tips.thumb, meet.clone().add(V(0, -0.002, 0)))
   const shut = joints.map((b) => b.quaternion.clone())
+  // Open is a relaxed pointing pose, not a spread hand. The tracker reads a pinch ratio of about 0.59 open and
+  // 0.12 shut, and sees the fingertip drop 0.07 of the frame height. A real hand gave 0.45-0.65, 0.14-0.32 and 0.03-0.08.
+  const relaxed = joints.map((b, i) => rest[i].clone().slerp(shut[i], i < INDEX.length ? 0.55 : 0.9))
 
   const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.036, 0.4, 24), new THREE.MeshStandardMaterial({ color: 0x3f5a78, roughness: 1 }))
   arm.position.copy(at(j('wrist'))).add(V(0, 0.2, 0))
@@ -56,7 +60,7 @@ async function loadHand(side) {
   // Fingers up, palm to the camera, turned a little so the thumb-index gap is visible.
   const s = side === 'right' ? 1 : -1
   turn.rotation.set(Math.PI, s * (Math.PI / 2 + 0.35), s * 0.1, 'ZYX')
-  return { root, tip: tips.index, pose: (k) => joints.forEach((b, i) => b.quaternion.slerpQuaternions(rest[i], shut[i], k)) }
+  return { root, tip: tips.index, pose: (k) => joints.forEach((b, i) => b.quaternion.slerpQuaternions(relaxed[i], shut[i], k)) }
 }
 
 const ease = (k) => k * k * (3 - 2 * k)
@@ -69,7 +73,7 @@ function sample(keys, t) {
   const k = b && b.state !== 'absent' ? ease((t - a.t) / (b.t - a.t)) : 0
   const shut = (key) => (key?.state === 'pinched' ? 1 : 0)
   const was = keys[i - 1]?.state === 'absent' ? a : keys[i - 1] ?? a
-  const ramp = ease(Math.min(1, (t - a.t) / 0.2)) // fingers take 0.2 s to close or open
+  const ramp = ease(Math.min(1, (t - a.t) / 0.15)) // fingers take 0.15 s to close or open
   return {
     absent: a.state === 'absent',
     x: a.x + (k && (b.x - a.x) * k),
@@ -118,12 +122,14 @@ window.setup = async ({ width, height, hands, paper }) => {
       const s = sample(keys, t)
       root.visible = !!s && !s.absent
       if (!root.visible) continue
-      pose(s.pinch)
+      // x, y is where the open fingertip points. The palm hangs from there, so a pinch moves only the fingers.
+      pose(0)
       const goal = place(s.x, s.y)
       root.updateMatrixWorld(true)
       // Move along the view ray so perspective does not shift the fingertip off target.
       const p = at(tip)
       root.position.add(goal.multiplyScalar((0.6 - p.z) / 0.6).setZ(p.z).sub(p))
+      pose(s.pinch)
     }
     if (sheet) {
       const s = sample(paper, t)

@@ -16,7 +16,7 @@ function rig() {
   // hands: [id, x, pinch] tuples. Next occupies x in 2..3 and Replay 3..4.
   r.frame = (...hands) => {
     r.now += FRAME
-    const ps = pinch.update(hands.map(([id, x, p]) => ({ id, x, y: 0, pinch: p })), r.now)
+    const ps = pinch.update(hands.map(([id, x, p]) => ({ id, x, y: 0, knuckle: { x, y: 0 }, pinch: p })), r.now)
     r.presses += ps.filter((p) => p.pressed).length
     fold.hands(ps, r.now, { overHandle: (x) => Math.abs(x - handleX()) < 0.1, travel: (x) => x })
     const targetAt = ({ x }) => (x >= 2 && x < 3 ? 'next' : x >= 3 && x < 4 ? 'replay' : null)
@@ -200,7 +200,7 @@ test('a pinch that switches modes does nothing in the new mode', () => {
   const run = (n, p) => {
     let fired = 0
     for (let i = 0; i < n; i++) {
-      const ps = pinch.update([{ id: 1, x: 0, y: 0, pinch: p }], (now += FRAME))
+      const ps = pinch.update([{ id: 1, x: 0, y: 0, knuckle: { x: 0, y: 0 }, pinch: p }], (now += FRAME))
       presses += ps.filter((q) => q.pressed).length
       fold.hands(ps, now, { overHandle: () => switched, travel: (x) => x })
       fired += press.update(ps, now, () => 'button').length
@@ -215,4 +215,98 @@ test('a pinch that switches modes does nothing in the new mode', () => {
   assert.equal(run(60, SHUT), 0)
   assert.equal(presses, 1)
   assert.equal(fold.phase, 'idle')
+})
+
+// ---- Sequences recorded from a real hand: [seconds, pinch ratio, fingertip x, fingertip y] in window pixels. ----
+// The knuckle was not recorded. It is assumed still, which matches a hand pinching in place.
+
+const REAL = {
+  // Falls from open to shut in two samples and drops the fingertip about 150 px.
+  fast: [[-0.46, 0.80, 1735, 443], [-0.39, 0.80, 1736, 449], [-0.33, 0.81, 1737, 449], [-0.27, 0.80, 1738, 449], [-0.17, 0.79, 1737, 450],
+    [-0.09, 0.77, 1736, 454], [-0.04, 0.60, 1729, 492], [0, 0.21, 1710, 584], [0.06, 0.20, 1730, 601], [0.12, 0.44, 1707, 559], [0.18, 0.58, 1701, 512],
+    [0.25, 0.65, 1702, 487], [0.35, 0.62, 1705, 481], [0.43, 0.60, 1707, 481]],
+  // Falls in one sample from a relaxed pose, and reopens only to about 0.47.
+  relaxed: [[-0.43, 0.48, 1717, 453], [-0.39, 0.52, 1718, 442], [-0.33, 0.58, 1722, 429], [-0.24, 0.59, 1721, 420], [-0.16, 0.58, 1719, 419],
+    [-0.11, 0.58, 1717, 419], [-0.06, 0.54, 1714, 425], [0, 0.22, 1706, 503], [0.07, 0.17, 1708, 519], [0.14, 0.27, 1703, 516], [0.19, 0.37, 1699, 501],
+    [0.29, 0.45, 1700, 477], [0.37, 0.49, 1705, 464], [0.42, 0.48, 1706, 459], [0.46, 0.47, 1706, 457]],
+  // Closes gradually over half a second, then holds.
+  slow: [[-0.48, 0.61, 1767, 418], [-0.44, 0.62, 1767, 418], [-0.36, 0.62, 1766, 418], [-0.30, 0.61, 1765, 418], [-0.23, 0.52, 1755, 427],
+    [-0.16, 0.43, 1744, 442], [-0.08, 0.41, 1739, 449], [0, 0.37, 1734, 459], [0.06, 0.23, 1724, 477], [0.10, 0.20, 1721, 480], [0.18, 0.19, 1720, 477],
+    [0.25, 0.20, 1718, 470], [0.31, 0.18, 1716, 463], [0.36, 0.16, 1716, 456], [0.45, 0.16, 1719, 442], [0.51, 0.14, 1723, 427]],
+}
+const KNUCKLE = { x: 1700, y: 620 }
+const play = (samples, shift = () => 0) => {
+  const pinch = createPinch()
+  return samples.map(([t, ratio, x, y]) => {
+    const dx = shift(t)
+    return pinch.update([{ id: 1, x: x + dx, y, knuckle: { x: KNUCKLE.x + dx, y: KNUCKLE.y }, pinch: ratio }], 10000 + t * 1000)[0]
+  })
+}
+
+for (const [name, samples] of Object.entries(REAL)) {
+  test(`a real ${name} pinch presses once, where the finger was pointing`, () => {
+    const out = play(samples)
+    const presses = out.filter((p) => p.pressed)
+    assert.equal(presses.length, 1)
+    // Aim: where the fingertip was a quarter of a second before the pinch.
+    const aim = samples.findLast(([t]) => t <= -0.24)
+    const off = (x, y) => Math.hypot(x - aim[2], y - aim[3])
+    assert.ok(off(presses[0].startX, presses[0].startY) < 15, `off by ${off(presses[0].startX, presses[0].startY)}`)
+    for (const p of out.filter((p) => p.state === 'closed')) assert.ok(off(p.x, p.y) < 15, `held off by ${off(p.x, p.y)}`)
+    const raw = samples.find(([, ratio]) => ratio < GRAB)
+    assert.ok(off(raw[2], raw[3]) > 40, 'the fingertip itself had left the target')
+  })
+
+  test(`the cursor never jumps through a real ${name} pinch`, () => {
+    const out = play(samples)
+    out.slice(1).forEach((p, i) => {
+      const tip = Math.hypot(samples[i + 1][2] - samples[i][2], samples[i + 1][3] - samples[i][3])
+      const step = Math.hypot(p.x - out[i].x, p.y - out[i].y)
+      assert.ok(step <= Math.max(tip, 45), `step ${step} at ${samples[i + 1][0]}`)
+    })
+  })
+}
+
+test('a pinched cursor follows the hand exactly, then eases back to the fingertip', () => {
+  // The relaxed pinch, held for a second while the hand travels 600 px, then reopened.
+  const at = (t) => 600 * Math.min(1, Math.max(0, t - 0.1))
+  const shut = [...REAL.relaxed.slice(0, 9)]
+  for (let t = 0.13; t < 1.2; t += 0.065) shut.push([t, 0.17 + 0.16 * Math.abs(Math.sin(t * 9)), 1708, 519]) // held pinches read up to 0.34
+  const open = []
+  for (let t = 1.2; t < 2.2; t += 0.065) open.push([t, 0.6, 1720, 420])
+  const out = play([...shut, ...open], at)
+  const held = out.slice(8, shut.length)
+  assert.ok(held.every((p) => p.state === 'closed'))
+  held.forEach((p, i) => assert.ok(Math.abs(p.x - held[0].x - (at(shut[i + 8][0]) - at(shut[8][0]))) < 1e-6))
+  assert.equal(out.filter((p) => p.released).length, 1)
+  assert.ok(Math.hypot(out.at(-1).x - 2320, out.at(-1).y - 420) < 1)
+})
+
+test('real pinches on a control press it once each', () => {
+  for (const samples of Object.values(REAL)) {
+    const pinch = createPinch()
+    const press = createDeliberatePress()
+    let fired = 0
+    // The recorded hover is short, so repeat its first sample, then hold the shut pose.
+    const [first] = samples
+    const shut = samples.findIndex(([, ratio]) => ratio < GRAB) + 1
+    const hover = Array.from({ length: 6 }, (_, i) => [first[0] - (6 - i) * 0.065, ...first.slice(1)])
+    const hold = Array.from({ length: 6 }, (_, i) => [samples[shut][0] + (i + 1) * 0.065, ...samples[shut].slice(1)])
+    const aim = samples.findLast(([t]) => t <= -0.24)
+    for (const [t, ratio, x, y] of [...hover, ...samples.slice(0, shut + 1), ...hold]) {
+      const ps = pinch.update([{ id: 1, x, y, knuckle: KNUCKLE, pinch: ratio }], 10000 + t * 1000)
+      fired += press.update(ps, 10000 + t * 1000, (p) => (Math.abs(p.y - aim[3]) < 40 ? 'button' : null)).length
+    }
+    assert.equal(fired, 1)
+  }
+})
+
+test('relaxed pointing is open, and a hand that reopens only that far is released', () => {
+  const pinch = createPinch()
+  let now = 0
+  const run = (ratios) => ratios.map((r) => pinch.update([{ id: 1, x: 0, y: 0, knuckle: { x: 0, y: 0 }, pinch: r }], (now += 65))[0]).at(-1)
+  assert.equal(run([0.45, 0.47, 0.46]).state, 'open')
+  assert.equal(run([0.17, 0.16]).state, 'closed')
+  assert.equal(run([0.28, 0.34, 0.33, 0.37]).state, 'closed')
+  assert.equal(run([0.41, 0.44, 0.44, 0.45]).state, 'open') // recorded: stayed there for five seconds
 })

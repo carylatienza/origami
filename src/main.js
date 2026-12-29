@@ -128,6 +128,12 @@ const inBox = (el, { x, y }, pad) => {
 }
 const buttonAt = (x, y) => document.elementFromPoint(x, y)?.closest('button:enabled')
 
+// Camera frame (0..1) to window pixels.
+const toWindow = ({ x, y }) => ({
+  x: ((x - REGION.left) / REGION.width) * innerWidth,
+  y: ((y - REGION.top) / REGION.height) * innerHeight,
+})
+
 function track(now) {
   let result
   try {
@@ -145,13 +151,7 @@ function track(now) {
   lastResult = performance.now()
   trackerMs = result.ms
   if (starting) setCamera('on')
-  pointers = pinch.update(result.hands.map((h) => ({
-    id: h.id,
-    pinch: h.pinch,
-    x: ((h.x - REGION.left) / REGION.width) * innerWidth,
-    y: ((h.y - REGION.top) / REGION.height) * innerHeight,
-  })), now)
-  pointers.forEach((p, i) => { p.raw = result.hands[i] })
+  pointers = pinch.update(result.hands.map((h) => ({ id: h.id, pinch: h.pinch, ...toWindow(h), knuckle: toWindow(h.knuckle) })), now)
 
   fold.hands(pointers, now, { overHandle, travel })
 
@@ -239,8 +239,9 @@ function drawHands(dt) {
     const p = pointers[i]
     el.style.display = p ? 'block' : 'none'
     if (!p) return
-    el.style.left = `${p.raw.x * 100}%`
-    el.style.top = `${p.raw.y * 100}%`
+    // The same point as the desk cursor, so the two always agree.
+    el.style.left = `${(REGION.left + (p.x / innerWidth) * REGION.width) * 100}%`
+    el.style.top = `${(REGION.top + (p.y / innerHeight) * REGION.height) * 100}%`
     el.classList.toggle('closed', p.state !== 'open')
   })
   cursors.forEach((c, i) => {

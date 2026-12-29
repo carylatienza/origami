@@ -1,9 +1,9 @@
 // Pure gesture logic: no DOM, no three.js, no clock. Callers pass time in ms.
 
-// Pinch = thumb-index distance / palm size. Simulated footage measured 0.16-0.28 pinched and
-// 1.21+ open. Tune these on a real webcam.
+// Pinch = thumb-index distance / palm size. On a real hand, held pinches read 0.14-0.34 and
+// relaxed pointing 0.41-0.65, so 0.45 kept a reopened hand "closed" for seconds.
 export const GRAB = 0.3
-export const RELEASE = 0.45
+export const RELEASE = 0.4
 export const DEBOUNCE = 2 // consecutive samples needed to change state
 export const GRACE_MS = 250 // longest dropout that keeps a grab alive
 export const ALIGNED_TRAVEL = 0.88 // share of the left-to-right path that counts as lined up
@@ -11,20 +11,52 @@ export const DWELL_MS = 300 // open hover needed to arm a deliberate press
 export const HOLD_MS = 150 // pinch hold needed to fire it
 export const MOUSE = 'mouse'
 
+// Pinching curls the fingertip well away from what it was pointing at, often within two samples.
+// So the cursor rides on the knuckle from the moment the fingers start to close until they reopen.
+const POSE_MS = 400 // how far back to look for the pointing pose
+const CLOSING = 0.9 // below this share of that pose's pinch ratio, the fingers are closing
+const THAW_MS = 150 // easing back to the fingertip after reopening
+
 // "Travel" is how far across the hand has moved (0..1). "Progress" is the fold angle / 180 degrees.
 // Converting between them keeps the paper corner under the hand.
 export const travelToProgress = (t) => Math.acos(1 - 2 * Math.min(1, Math.max(0, t))) / Math.PI
 export const progressToTravel = (p) => (1 - Math.cos(p * Math.PI)) / 2
 
+// `h.held` is the cursor's offset from the knuckle while held. `h.slip` is what is left of the
+// difference between cursor and fingertip after letting go of it.
+function cursor(h, tip, knuckle, pinch, changing, now) {
+  h.recent = h.recent.filter((r) => now - r.at <= POSE_MS)
+  const peak = Math.max(...h.recent.map((r) => r.pinch))
+  const closing = h.state === 'open' && (changing || pinch < peak * CLOSING)
+  let at
+  if (h.state === 'closed' || closing) {
+    // Hold the pose from just before the fingers began to close.
+    h.held ??= h.recent.findLast((r) => r.pinch >= peak * 0.95) ?? { x: tip.x - knuckle.x, y: tip.y - knuckle.y }
+    at = { x: knuckle.x + h.held.x, y: knuckle.y + h.held.y }
+    h.slip = { x: at.x - tip.x, y: at.y - tip.y }
+  } else {
+    if (!h.held) {
+      const left = Math.exp((h.at - now) / THAW_MS)
+      h.slip = { x: h.slip.x * left, y: h.slip.y * left }
+    }
+    h.held = null
+    at = { x: tip.x + h.slip.x, y: tip.y + h.slip.y }
+  }
+  h.recent.push({ at: now, pinch, x: at.x - knuckle.x, y: at.y - knuckle.y })
+  return at
+}
+
 // Turns raw samples into per-hand states: 'open', 'closed', or 'stale' (not yet seen open, so
 // it cannot start a pinch). `pressed` and `released` are true for one update only.
+// Samples are { id, x, y, knuckle: { x, y }, pinch }, with x, y the fingertip. The x, y returned
+// are the cursor: the fingertip while pointing, held steady against the knuckle during a pinch.
 export function createPinch() {
   const seen = new Map()
   return {
     clear: () => seen.clear(),
     update(hands, now) {
       for (const [id, h] of seen) if (!hands.some((s) => s.id === id)) h.missed = true
-      const out = hands.map(({ id, x, y, pinch }) => {
+      const out = hands.map(({ id, x: tipX, y: tipY, knuckle, pinch }) => {
         let h = seen.get(id)
         const expired = !h || now - h.at > GRACE_MS
         const gap = expired || h.missed
@@ -32,10 +64,11 @@ export function createPinch() {
         let released = false
         if (gap) {
           const stillClosed = !expired && h.state === 'closed' && pinch <= RELEASE
-          h = { state: stillClosed ? 'closed' : 'stale', count: 0 }
+          h = stillClosed ? { ...h, missed: false, count: 0 } : { state: 'stale', count: 0, recent: [], slip: { x: 0, y: 0 }, at: now }
           seen.set(id, h)
         }
         const changing = h.state === 'open' ? pinch < GRAB : pinch > RELEASE
+        const { x, y } = cursor(h, { x: tipX, y: tipY }, knuckle, pinch, changing, now)
         if (!changing) h.count = 0
         else {
           if (++h.count === 1) Object.assign(h, { startX: x, startY: y })

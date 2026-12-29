@@ -5,7 +5,7 @@
 // SIZE=1536x730 changes the window size. Screenshots and fixtures are saved at the default size only.
 // Never opens a real webcam. Scenarios are built from the live handle and button positions.
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
@@ -65,7 +65,8 @@ function hand(side, clock = { t: 0 }) {
 function footage(name, scenario) {
   const base = isDefault ? `${root}test/fixtures/verify-${name}` : `${tmpdir()}/origami-verify-${name}-${width}x${height}`
   const json = JSON.stringify(scenario, null, 1)
-  if (!existsSync(`${base}.mjpeg`) || !existsSync(`${base}.json`) || readFileSync(`${base}.json`, 'utf8') !== json) {
+  const stale = () => ['html', 'js'].some((x) => statSync(`${root}scripts/fake-camera.${x}`).mtimeMs > statSync(`${base}.mjpeg`).mtimeMs)
+  if (!existsSync(`${base}.mjpeg`) || stale() || !existsSync(`${base}.json`) || readFileSync(`${base}.json`, 'utf8') !== json) {
     writeFileSync(`${base}.json`, json)
     execFileSync(process.execPath, [`${root}scripts/fake-camera.js`, `${base}.json`, `${base}.mjpeg`], { stdio: 'inherit' })
   }
@@ -86,6 +87,10 @@ function observe() {
     const b = e.target.closest('button')
     if (b) window.clicks.push({ t: +time().toFixed(2), button: b.id || b.dataset.modeButton, byHand: !e.isTrusted })
   }, true)
+  const spotOf = (sel, read) => {
+    const el = document.querySelector(sel)
+    return el.style.display === 'block' ? read(el).map(parseFloat) : null
+  }
   const sample = (now) => {
     requestAnimationFrame(sample)
     const d = document.body?.dataset
@@ -93,6 +98,7 @@ function observe() {
     window.log.push({
       now, t: +time().toFixed(2), phase: d.phase, progress: +d.progress, commits: +d.commits, nexts: +d.nexts, hands: +d.hands,
       mode: d.mode, fps: +d.fps, ms: +d.trackerMs, closed: document.querySelectorAll('.cursor.closed').length,
+      cursor: spotOf('.cursor', (el) => el.style.transform.match(/-?[\d.]+/g)), dot: spotOf('.dot', (el) => [el.style.left, el.style.top]),
       say: document.getElementById('instruction').textContent,
     })
   }
@@ -132,6 +138,16 @@ const state = (page) => page.evaluate(() => ({ ...document.body.dataset }))
 const phases = (log) => log.map((s) => s.phase).filter((p, i, a) => p !== a[i - 1])
 const between = (log, a, b) => log.filter((s) => s.t >= a && s.t < b)
 const last = (log) => log.at(-1)
+
+// Pinching curls the fingertip away from what it points at. The cursor and the preview dot must stay on it.
+function steady(name, log, target, reach) {
+  const far = (s) => Math.hypot(s.cursor[0] - target.x, s.cursor[1] - target.y)
+  const apart = (s) => Math.hypot(((s.dot[0] / 100 - REGION.left) / REGION.width) * width - s.cursor[0], ((s.dot[1] / 100 - REGION.top) / REGION.height) * height - s.cursor[1])
+  const w = log.filter((s) => s.cursor && s.dot)
+  const drift = Math.max(...w.map(far))
+  const split = Math.max(...w.map(apart))
+  check(name, w.some((s) => s.closed) && drift < reach && split < 12, { frames: w.length, closed: w.filter((s) => s.closed).length, furthestPx: +drift.toFixed(1), allowedPx: reach, dotFromCursorPx: +split.toFixed(1) })
+}
 
 // ---- 1, 6, 7: no hands. Cue, mouse, stop. Also measures where things are. ----
 
@@ -181,6 +197,9 @@ const spot = {}
   await page.click('[data-mode-button=paper]')
   await page.waitForTimeout(300)
   spot.next = await centre('#next')
+  spot.replay = await centre('#replay')
+  spot.screen = await centre('[data-mode-button=screen]')
+  spot.stop = await centre('#stop')
 
   const track = await page.evaluateHandle(() => document.getElementById('video').srcObject.getVideoTracks()[0])
   const before = await track.evaluate((t) => t.readyState)
@@ -203,7 +222,7 @@ const spot = {}
   mark('fold'); h.go(start, 0.8).hold(0.4).pinch(0.5).go(end, 2).hold(0.8); mark('aligned'); h.open(1.6)
   mark('extra'); h.pinch(0.6).open(0.5).go(start, 1).pinch(0.6).open(0.5)
   mark('carry'); h.go(empty, 0.8).hold(0.3).pinch(0.5).go(paper, 1.2).hold(1).open(0.8)
-  mark('again'); h.go(again, 1.2).hold(0.3).pinch(0.6).open(0.6)
+  mark('again'); h.go(again, 1.2).hold(0.6); mark('press'); h.pinch(0.8); mark('lift'); h.open(0.6)
   mark('loss'); h.go(start, 1).hold(0.4).pinch(0.5).go(middle, 1.2).hold(0.5); mark('gone'); h.gone(2)
   mark('back'); h.show(middle, 'open', 0.8); mark('resume'); h.pinch(0.6).go(end, 1.2).hold(0.6).open(1.4)
   mark('over'); h.go(again, 1.2).hold(0.3).pinch(0.6).open(0.6).go(start, 1).hold(0.4).pinch(0.5).go(again, 1.8).hold(0.6).open(1.6)
@@ -212,6 +231,7 @@ const spot = {}
   const { browser, page } = await open(footage('screen', { seconds: Math.ceil(h.t), hands: [{ side: h.side, keys: h.keys }] }))
   await reach(page, at.letGo - 0.35); await shot(page, '2-mid-drag')
   await reach(page, at.extra - 0.3); await shot(page, '3-committed')
+  await reach(page, at.press + 0.4); await shot(page, '7-pinch-on-try-again')
   await reach(page, at.back - 0.8); await shot(page, '4-paused-hand-lost')
   await reach(page, at.end + 0.3)
   const { log, clicks } = await page.evaluate(() => ({ log: window.log, clicks: window.clicks }))
@@ -247,6 +267,8 @@ const spot = {}
   check('4 a pinch carried onto a mode button does nothing', w.some((s) => s.closed) && w.every((s) => s.mode === 'screen') && !pressed('carry', 'again').length, { clicks: pressed('carry', 'again'), mode: last(w).mode })
   check('4 a fresh pinch on Try again presses it once', pressed('again', 'loss').length === 1 && last(part('again', 'loss')).phase === 'idle', { clicks: pressed('again', 'loss'), phase: last(part('again', 'loss')).phase })
 
+  steady('9 pinching keeps the cursor on Try again', part('press', 'lift'), again, 28)
+
   w = part('gone', 'back').filter((s) => s.phase === 'paused')
   const frozen = w[0]?.progress
   // Footage and page clocks differ by a few frames, so judge the prompt on the frames without a hand.
@@ -265,7 +287,7 @@ const spot = {}
 
 // ---- 5: real-paper mode, two hands and a drawn sheet ----
 {
-  const { paper, next } = spot
+  const { paper, next, replay, screen, stop } = spot
   const W = (x, y) => ({ x: x * width, y: y * height })
   const h = hand('right')
   h.gone(LEAD).show(paper, 'open', 0.9).pinch(0.6).open(0.6).go(W(0.68, 0.55), 1).hold(4)
@@ -284,13 +306,18 @@ const spot = {}
   const sheet = [{ t: 0, state: 'absent' }, { t: at.fold - 1, x: 0.5, y: 0.55, state: 'open' }, { t: at.fold + 4, x: 0.5, y: 0.5, state: 'open' }, { t: at.away - 4, x: 0.47, y: 0.55, state: 'open' }, { t: at.away, state: 'absent' }]
   l.gone(1)
   at.carry = h.t; h.pinch(0.5).go(next, 1).hold(2).go(W(0.68, 0.55), 1).open(0.6)
-  at.press = h.t; h.go(next, 1).hold(0.9).pinch(4).open(1)
+  at.press = h.t; h.go(next, 1).hold(0.9); at.shut = h.t; h.pinch(4); at.lift = h.t; h.open(1)
+  at.replay = h.t; h.go(replay, 0.8).hold(0.9); at.shut2 = h.t; h.pinch(1); at.lift2 = h.t; h.open(0.8)
+  at.tab = h.t; h.go(screen, 1.5).hold(0.9).pinch(0.8).open(0.8)
+  at.stop = h.t; h.go(stop, 1.5).hold(0.6).pinch(0.8).open(0.6)
   at.end = h.t; h.gone(1)
 
   const { browser, page } = await open(footage('paper', { seconds: Math.ceil(h.t), hands: [h, l].map(({ side, keys }) => ({ side, keys })), paper: sheet }))
   await reach(page, at.fold + 6); await shot(page, '5-two-hands-folding')
-  await reach(page, at.end - 2); await shot(page, '6-next-confirmed')
-  await reach(page, at.end + 0.3)
+  await reach(page, at.lift - 1); await shot(page, '6-next-confirmed')
+  await reach(page, at.shut2 + 0.35); await shot(page, '8-pinch-on-replay')
+  // The last pinch stops the camera, which also stops the footage clock.
+  await page.waitForFunction((t) => document.body.dataset.camera === 'off' || document.getElementById('video').currentTime >= t, at.end + 0.3, { timeout: 120000 })
   const { log, clicks } = await page.evaluate(() => ({ log: window.log, clicks: window.clicks }))
   await browser.close()
   const pressed = (a, b) => clicks.filter((c) => c.t >= a && c.t < b)
@@ -302,10 +329,16 @@ const spot = {}
     { seconds: +(at.away - at.fold).toFixed(1), framesWithTwoHands: `${Math.round(100 * w.filter((s) => s.hands === 2).length / w.length)}%`, pinches: w.filter((s, i) => s.closed > (w[i - 1]?.closed ?? 0)).length, nexts: last(w).nexts, clicks: pressed(at.fold, at.away) })
   w = between(log, at.carry, at.press)
   check('4 a pinch carried onto Next does not press it', w.some((s) => s.closed) && last(w).nexts === 0, { nexts: last(w).nexts, clicks: pressed(at.carry, at.press) })
-  w = between(log, at.press, at.end)
+  w = between(log, at.press, at.replay)
   const first = w.find((s) => s.nexts)
   const lastClosed = w.findLast((s) => s.closed)
-  check('5 a long deliberate pinch on Next counts once', last(w).nexts === 1 && pressed(at.press, at.end).length === 1, { nexts: last(w).nexts, clicks: pressed(at.press, at.end), stillHeldFor: +(lastClosed?.t - first?.t).toFixed(1), say: last(w).say })
+  check('5 a long deliberate pinch on Next counts once', last(w).nexts === 1 && pressed(at.press, at.replay).length === 1, { nexts: last(w).nexts, clicks: pressed(at.press, at.replay), stillHeldFor: +(lastClosed?.t - first?.t).toFixed(1), say: last(w).say })
+  steady('9 pinching keeps the cursor on Next', between(log, at.shut, at.lift), next, 58)
+  const only = (a, b, name) => { const c = pressed(a, b); return c.length === 1 && c[0].button === name && c[0].byHand }
+  check('9 a pinch on Replay presses it once', only(at.replay, at.tab, 'replay'), pressed(at.replay, at.tab))
+  steady('9 pinching keeps the cursor on Replay', between(log, at.shut2, at.lift2), replay, 28)
+  check('9 a pinch on Fold on screen switches back once', only(at.tab, at.stop, 'screen'), pressed(at.tab, at.stop))
+  check('9 a pinch on Stop camera stops it', only(at.stop, at.end, 'stop'), pressed(at.stop, at.end))
 }
 
 const away = requests.filter((r) => !/^(data|blob):/.test(r) && new URL(r).host !== new URL(origin).host)

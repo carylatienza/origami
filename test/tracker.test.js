@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createIdentity } from '../src/tracker.js'
 
-const hand = (x, side = 'Right') => ({ palm: { x, y: 0.5 }, size: 0.15, side, pinch: 0.1, confidence: 1, thumb: { x, y: 0.4 }, index: { x, y: 0.4 } })
+const hand = (x, side = 'Right') => ({ palm: { x, y: 0.5 }, size: 0.15, side, pinch: 0.1, confidence: 1, thumb: { x, y: 0.4 }, index: { x, y: 0.4 }, knuckle: { x, y: 0.45 } })
 const ids = (hands) => hands.map((h) => h.id)
 
 test('a moving hand keeps its id through brief dropouts and page stalls', () => {

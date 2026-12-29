@@ -2,8 +2,9 @@
 //   node scripts/fake-camera.js test/fixtures/one-fold.json test/fixtures/one-fold.mjpeg
 // Scenario JSON: { seconds, hands: [{ side: 'right'|'left', keys }], paper?: keys }
 //   keys: [{ t, x, y, state: 'open'|'pinched'|'absent' }], t in seconds, sorted.
-//   x, y = index fingertip in the player's mirrored view, 0..1 (the paper's centre, for paper).
-//   Position eases from key to key. A state starts at its key, and fingers take 0.2 s to close or open.
+//   x, y = where the open index fingertip points in the player's mirrored view, 0..1 (the paper's centre, for paper).
+//   Pinching curls the fingertip down from there while the palm stays put, as a real hand does.
+//   Position eases from key to key. A state starts at its key, and fingers take 0.15 s to close or open.
 // Chrome plays the file at 30 fps from the first getUserMedia call, and loops it.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
