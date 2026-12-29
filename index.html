@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- connect-src 'self' is what keeps camera frames on this device. OpenCV.js
+         needs 'unsafe-eval' to start; only scripts served from this origin can use it. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-eval'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Camera Origami</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body data-camera="off" data-mode="screen">
+    <canvas id="stage" aria-label="A sheet of paper on a cutting mat"></canvas>
+    <svg id="guides" aria-hidden="true">
+      <defs>
+        <marker id="head" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+          <path d="M1 1 9 5 1 9Z" />
+        </marker>
+      </defs>
+      <path id="crease" />
+      <path id="target" />
+      <path id="moving" />
+      <path id="arrow" marker-end="url(#head)" />
+      <g id="handle"><circle r="26" /><circle r="9" /></g>
+    </svg>
+
+    <section id="entry" aria-labelledby="title">
+      <h1 id="title">Camera Origami</h1>
+      <p>Fold a sheet of paper by pinching the air in front of your webcam.</p>
+      <p id="problem" role="alert"></p>
+      <p id="loading" role="status"></p>
+      <button id="enable" class="primary">Enable camera</button>
+      <button id="cancel" hidden>Cancel</button>
+      <p class="note">Camera frames are processed on this device only. They are never saved or sent anywhere.</p>
+    </section>
+
+    <main>
+      <nav id="modes" aria-label="How to fold">
+        <button data-mode-button="screen" aria-pressed="true">Fold on screen</button>
+        <button data-mode-button="paper" aria-pressed="false">Fold with real paper</button>
+      </nav>
+      <button id="stop">Stop camera</button>
+      <p id="instruction" aria-live="polite"></p>
+
+      <div id="controls">
+        <button id="next" class="primary" data-only="paper"><b>Next</b><span></span></button>
+        <button id="again" data-only="screen">Try again</button>
+        <button id="replay" data-only="paper">Replay</button>
+        <p id="tally" role="status"></p>
+      </div>
+
+      <figure id="preview">
+        <div id="feed">
+          <video id="video" muted playsinline aria-label="Mirrored camera preview"></video>
+          <i class="dot"></i><i class="dot"></i>
+        </div>
+        <figcaption>
+          <span id="camera-status"></span>
+          <span id="hand-status"></span>
+        </figcaption>
+      </figure>
+      <i class="cursor"></i><i class="cursor"></i>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,144 @@
+<!doctype html>
+<canvas id="c"></canvas>
+<script type="module">
+// Renders one frame of simulated webcam footage at a time. Driven by fake-camera.js.
+import * as THREE from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+
+const MODELS = '/node_modules/@webxr-input-profiles/assets/dist/profiles/generic-hand/' // MIT
+const INDEX = ['index-finger-phalanx-proximal', 'index-finger-phalanx-intermediate', 'index-finger-phalanx-distal']
+const THUMB = ['thumb-metacarpal', 'thumb-phalanx-proximal', 'thumb-phalanx-distal']
+const V = (x, y, z) => new THREE.Vector3(x, y, z)
+const at = (o) => o.getWorldPosition(V())
+
+// The model ships with unparented joints. Chain them, then solve a pinch by bending both fingers to one point.
+async function loadHand(side) {
+  const { scene } = await new GLTFLoader().loadAsync(`${MODELS}${side}.glb`)
+  const j = (name) => scene.getObjectByName(name)
+  scene.updateMatrixWorld(true)
+  for (const f of ['thumb', 'index-finger', 'middle-finger', 'ring-finger', 'pinky-finger']) {
+    const chain = ['metacarpal', 'phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal', 'tip'].map((s) => j(`${f}-${s}`)).filter(Boolean)
+    let parent = j('wrist')
+    for (const b of chain) { parent.attach(b); parent = b }
+  }
+  scene.traverse((o) => {
+    if (!o.isMesh) return
+    o.frustumCulled = false
+    o.castShadow = o.receiveShadow = true
+    o.material = new THREE.MeshStandardMaterial({ color: 0xd69c7c, roughness: 0.6 })
+  })
+  const joints = [...INDEX, ...THUMB].map(j)
+  const rest = joints.map((b) => b.quaternion.clone())
+  const tips = { index: j('index-finger-tip'), thumb: j('thumb-tip') }
+  const palmward = side === 'right' ? -1 : 1
+  // Like the recorded real hand: the thumb barely moves and the fingertip curls down to it.
+  const meet = at(tips.index).lerp(at(tips.thumb), 0.8).add(V(palmward * 0.02, 0, 0))
+  const bend = (names, tip, goal) => {
+    for (let i = 0; i < 60; i++) for (const n of [...names].reverse()) {
+      const b = j(n)
+      const from = at(tip).sub(at(b)).normalize()
+      const to = goal.clone().sub(at(b)).normalize()
+      const world = new THREE.Quaternion().slerp(new THREE.Quaternion().setFromUnitVectors(from, to), 0.2)
+      const p = b.parent.getWorldQuaternion(new THREE.Quaternion())
+      b.quaternion.premultiply(p.clone().invert().multiply(world).multiply(p))
+      b.updateMatrixWorld(true)
+    }
+  }
+  bend(INDEX, tips.index, meet.clone().add(V(0, 0.004, 0)))
+  bend(THUMB, tips.thumb, meet.clone().add(V(0, -0.002, 0)))
+  const shut = joints.map((b) => b.quaternion.clone())
+  // Open is a relaxed pointing pose, not a spread hand. The tracker reads a pinch ratio of about 0.59 open and
+  // 0.12 shut, and sees the fingertip drop 0.07 of the frame height. A real hand gave 0.45-0.65, 0.14-0.32 and 0.03-0.08.
+  const relaxed = joints.map((b, i) => rest[i].clone().slerp(shut[i], i < INDEX.length ? 0.55 : 0.9))
+
+  const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.036, 0.4, 24), new THREE.MeshStandardMaterial({ color: 0x3f5a78, roughness: 1 }))
+  arm.position.copy(at(j('wrist'))).add(V(0, 0.2, 0))
+  const root = new THREE.Group()
+  const turn = new THREE.Group()
+  turn.add(scene, arm)
+  root.add(turn)
+  // Fingers up, palm to the camera, turned a little so the thumb-index gap is visible.
+  const s = side === 'right' ? 1 : -1
+  turn.rotation.set(Math.PI, s * (Math.PI / 2 + 0.35), s * 0.1, 'ZYX')
+  return { root, tip: tips.index, pose: (k) => joints.forEach((b, i) => b.quaternion.slerpQuaternions(relaxed[i], shut[i], k)) }
+}
+
+const ease = (k) => k * k * (3 - 2 * k)
+// The state and position of a keyframe list at time t.
+function sample(keys, t) {
+  const i = keys.findLastIndex((k) => k.t <= t)
+  if (i < 0) return null
+  const a = keys[i]
+  const b = keys[i + 1]
+  const k = b && b.state !== 'absent' ? ease((t - a.t) / (b.t - a.t)) : 0
+  const shut = (key) => (key?.state === 'pinched' ? 1 : 0)
+  const was = keys[i - 1]?.state === 'absent' ? a : keys[i - 1] ?? a
+  const ramp = ease(Math.min(1, (t - a.t) / 0.15)) // fingers take 0.15 s to close or open
+  return {
+    absent: a.state === 'absent',
+    x: a.x + (k && (b.x - a.x) * k),
+    y: a.y + (k && (b.y - a.y) * k),
+    pinch: shut(was) + (shut(a) - shut(was)) * ramp,
+  }
+}
+
+window.setup = async ({ width, height, hands, paper }) => {
+  const canvas = document.getElementById('c')
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true })
+  renderer.setSize(width, height)
+  renderer.shadowMap.enabled = true
+  const scene = new THREE.Scene()
+  scene.background = new THREE.Color(0x8d9389)
+  const camera = new THREE.PerspectiveCamera(48, width / height, 0.01, 5)
+  camera.position.z = 0.6
+  const key = new THREE.DirectionalLight(0xfff1e0, 2.4)
+  key.position.set(-0.5, 0.8, 0.9)
+  key.castShadow = true
+  key.shadow.mapSize.set(2048, 2048)
+  key.shadow.bias = -0.0005
+  key.shadow.normalBias = 0.002
+  Object.assign(key.shadow.camera, { left: -0.6, right: 0.6, top: 0.6, bottom: -0.6 })
+  scene.add(key, new THREE.HemisphereLight(0xdfe8ff, 0x6b5a4a, 1.6))
+
+  const halfH = Math.tan(THREE.MathUtils.degToRad(24)) * 0.6
+  // Mirrored player space (0..1) -> world position on the z=0 plane. The camera itself is not mirrored.
+  const place = (x, y) => V((0.5 - x) * 2 * halfH * (width / height), (0.5 - y) * 2 * halfH, 0)
+
+  const rigs = []
+  for (const h of hands) {
+    const rig = await loadHand(h.side ?? 'right')
+    scene.add(rig.root)
+    rigs.push({ ...rig, keys: h.keys })
+  }
+  let sheet
+  if (paper) {
+    sheet = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.15), new THREE.MeshStandardMaterial({ color: 0xf4efe2, side: THREE.DoubleSide }))
+    sheet.receiveShadow = true
+    scene.add(sheet)
+  }
+
+  window.frame = (t) => {
+    for (const { root, tip, pose, keys } of rigs) {
+      const s = sample(keys, t)
+      root.visible = !!s && !s.absent
+      if (!root.visible) continue
+      // x, y is where the open fingertip points. The palm hangs from there, so a pinch moves only the fingers.
+      pose(0)
+      const goal = place(s.x, s.y)
+      root.updateMatrixWorld(true)
+      // Move along the view ray so perspective does not shift the fingertip off target.
+      const p = at(tip)
+      root.position.add(goal.multiplyScalar((0.6 - p.z) / 0.6).setZ(p.z).sub(p))
+      pose(s.pinch)
+    }
+    if (sheet) {
+      const s = sample(paper, t)
+      sheet.visible = !!s && !s.absent
+      if (sheet.visible) sheet.position.copy(place(s.x, s.y)).setZ(-0.06)
+    }
+    renderer.render(scene, camera)
+    return canvas.toDataURL('image/jpeg', 0.92).split(',')[1]
+  }
+}
+window.ready = true
+</script>

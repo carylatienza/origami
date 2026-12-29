@@ -1,0 +1,18 @@
+{
+  "seconds": 10,
+  "hands": [
+    { "side": "right", "keys": [
+      { "t": 0, "x": 0.75, "y": 0.45, "state": "open" },
+      { "t": 2, "x": 0.75, "y": 0.45, "state": "pinched" },
+      { "t": 3, "x": 0.75, "y": 0.45, "state": "pinched" },
+      { "t": 6, "x": 0.25, "y": 0.4, "state": "pinched" },
+      { "t": 7, "x": 0.25, "y": 0.4, "state": "open" }
+    ] },
+    { "side": "left", "keys": [
+      { "t": 0, "x": 0.25, "y": 0.45, "state": "open" },
+      { "t": 3, "x": 0.25, "y": 0.45, "state": "open" },
+      { "t": 6, "x": 0.75, "y": 0.45, "state": "open" }
+    ] }
+  ],
+  "paper": [{ "t": 0, "x": 0.5, "y": 0.6 }]
+}
